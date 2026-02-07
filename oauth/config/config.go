@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/PQAuth/pqauth-core/jwt"
+	"github.com/PQAuth/pqauth-svr-core/utils"
 )
-
 
 // ResourceServerConfig holds configuration for resource server token validation
 type ResourceServerConfig struct {
@@ -73,7 +73,7 @@ func (c *ResourceServerConfig) Validate() error {
 	hasJWKS := c.JWKSEndpoint != "" || c.JWKSManager != nil
 
 	if !hasLocalKeys && !hasIntrospection && !hasJWKS {
-		return &OAuthError{
+		return &utils.OAuthError{
 			Code:        "invalid_configuration",
 			Description: "at least one validation mode must be configured (verification keys, introspection, or JWKS)",
 		}
@@ -82,13 +82,13 @@ func (c *ResourceServerConfig) Validate() error {
 	// Validate introspection configuration
 	if hasIntrospection {
 		if c.IntrospectionClientID == "" {
-			return &OAuthError{
+			return &utils.OAuthError{
 				Code:        "invalid_configuration",
 				Description: "introspection client ID is required when introspection endpoint is configured",
 			}
 		}
 		if c.IntrospectionSecret == "" {
-			return &OAuthError{
+			return &utils.OAuthError{
 				Code:        "invalid_configuration",
 				Description: "introspection client secret is required when introspection endpoint is configured",
 			}
