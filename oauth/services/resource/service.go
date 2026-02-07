@@ -13,6 +13,7 @@ import (
 	"github.com/PQAuth/pqauth-core/jwt"
 	"github.com/PQAuth/pqauth-core/models"
 	"github.com/PQAuth/pqauth-core/oauth/config"
+	"github.com/PQAuth/pqauth-svr-core/utils"
 )
 
 // IResourceServerService defines the interface for resource server token validation
@@ -104,7 +105,7 @@ func NewResourceServerService(
 // ValidateToken validates an access token using all configured validation modes
 func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValidationResult, error) {
 	if token == "" {
-		return nil, config.NewInvalidTokenError("token is required")
+		return nil, utils.NewInvalidTokenError("token is required")
 	}
 
 	// Remove "Bearer " prefix if present
@@ -152,7 +153,7 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 
 	// All validation modes failed
 	if lastErr == nil {
-		lastErr = config.NewInvalidTokenError("no validation mode succeeded")
+		lastErr = utils.NewInvalidTokenError("no validation mode succeeded")
 	}
 
 	// Cache negative result
@@ -176,7 +177,7 @@ func (s *ResourceServerService) ValidateTokenWithScopes(token string, requiredSc
 
 		for _, required := range requiredScopes {
 			if !tokenScopes[required] {
-				return nil, config.NewAccessDeniedError(
+				return nil, utils.NewAccessDeniedError(
 					fmt.Sprintf("token missing required scope: %s", required),
 				)
 			}
@@ -191,14 +192,14 @@ func (s *ResourceServerService) validateWithLocalKeys(token string) (*models.Tok
 	// Decode token to get kid from header
 	decodedToken, err := s.jwt.Decode(token)
 	if err != nil {
-		return nil, config.NewInvalidTokenError("failed to decode token")
+		return nil, utils.NewInvalidTokenError("failed to decode token")
 	}
 
 	// Get verification key
 	kid := decodedToken.Header.KeyID
 	verificationKey, ok := s.config.VerificationKeys[kid]
 	if !ok {
-		return nil, config.NewInvalidTokenError("verification key not found for kid: " + kid)
+		return nil, utils.NewInvalidTokenError("verification key not found for kid: " + kid)
 	}
 
 	// Validate token
@@ -212,7 +213,7 @@ func (s *ResourceServerService) validateWithLocalKeys(token string) (*models.Tok
 
 	jwtToken, err := s.jwt.Verify(token, verificationKey, validationOpts)
 	if err != nil {
-		return nil, config.NewInvalidTokenError("token verification failed: " + err.Error())
+		return nil, utils.NewInvalidTokenError("token verification failed: " + err.Error())
 	}
 
 	return s.claimsToValidationResult(jwtToken.Payload.Claims)
@@ -228,7 +229,7 @@ func (s *ResourceServerService) validateWithJWKS(token string) (*models.TokenVal
 	// Get JWKS manager
 	jwksManager := s.config.JWKSManager
 	if jwksManager == nil {
-		return nil, config.NewInvalidTokenError("JWKS manager not configured")
+		return nil, utils.NewInvalidTokenError("JWKS manager not configured")
 	}
 
 	// Validate token
@@ -242,7 +243,7 @@ func (s *ResourceServerService) validateWithJWKS(token string) (*models.TokenVal
 
 	jwtToken, err := s.jwt.VerifyWithJWKS(token, jwksManager, validationOpts)
 	if err != nil {
-		return nil, config.NewInvalidTokenError("JWKS verification failed: " + err.Error())
+		return nil, utils.NewInvalidTokenError("JWKS verification failed: " + err.Error())
 	}
 
 	return s.claimsToValidationResult(jwtToken.Payload.Claims)
@@ -254,7 +255,7 @@ func (s *ResourceServerService) validateWithIntrospection(token string) (*models
 	data := fmt.Sprintf("token=%s&token_type_hint=access_token", token)
 	req, err := http.NewRequest("POST", s.config.IntrospectionEndpoint, bytes.NewBufferString(data))
 	if err != nil {
-		return nil, config.NewInvalidTokenError("failed to create introspection request")
+		return nil, utils.NewInvalidTokenError("failed to create introspection request")
 	}
 
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -274,29 +275,29 @@ func (s *ResourceServerService) validateWithIntrospection(token string) (*models
 	}
 
 	if err != nil {
-		return nil, config.NewInvalidTokenError("introspection request failed: " + err.Error())
+		return nil, utils.NewInvalidTokenError("introspection request failed: " + err.Error())
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, config.NewInvalidTokenError(fmt.Sprintf("introspection returned status %d", resp.StatusCode))
+		return nil, utils.NewInvalidTokenError(fmt.Sprintf("introspection returned status %d", resp.StatusCode))
 	}
 
 	// Parse introspection response
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, config.NewInvalidTokenError("failed to read introspection response")
+		return nil, utils.NewInvalidTokenError("failed to read introspection response")
 	}
 
 	var introspectionResult map[string]any
 	if err := json.Unmarshal(body, &introspectionResult); err != nil {
-		return nil, config.NewInvalidTokenError("failed to parse introspection response")
+		return nil, utils.NewInvalidTokenError("failed to parse introspection response")
 	}
 
 	// Check if token is active
 	active, ok := introspectionResult["active"].(bool)
 	if !ok || !active {
-		return nil, config.NewInvalidTokenError("token is not active")
+		return nil, utils.NewInvalidTokenError("token is not active")
 	}
 
 	return s.introspectionToValidationResult(introspectionResult)
@@ -373,7 +374,7 @@ func (s *ResourceServerService) claimsToValidationResult(claims map[string]any) 
 				}
 			}
 			if !audMatch {
-				return nil, config.NewInvalidTokenError("token audience does not match required audience")
+				return nil, utils.NewInvalidTokenError("token audience does not match required audience")
 			}
 		}
 	}
@@ -386,7 +387,7 @@ func (s *ResourceServerService) claimsToValidationResult(claims map[string]any) 
 		}
 		for _, required := range s.config.RequiredScope {
 			if !scopeMap[required] {
-				return nil, config.NewAccessDeniedError("token missing required scope: " + required)
+				return nil, utils.NewAccessDeniedError("token missing required scope: " + required)
 			}
 		}
 	}
