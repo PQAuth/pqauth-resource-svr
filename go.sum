@@ -1,15 +1,3 @@
-github.com/PQAuth/pqauth-core v0.0.0-20260204110113-02c0c4bbad6d h1:j9YrtLFIUb/Z0sKfFKqdB9r5RKtRhQoZOAflqkcvhdI=
-github.com/PQAuth/pqauth-core v0.0.0-20260204110113-02c0c4bbad6d/go.mod h1:YaeCo3OXB3ZDuoAUL+/dNeUWcUIQDN5apc+ggQwF+vE=
-github.com/PQAuth/pqauth-core v0.0.0-20260303101015-acbc3d999885 h1:6GwdFk7c/kUOLWEkNhyD3pz1d0whbEza6IH5VF3crb4=
-github.com/PQAuth/pqauth-core v0.0.0-20260303101015-acbc3d999885/go.mod h1:JLMAT0zH3KD4vRwBerEVq/En2Tdbu4nTfVdJDbkap0s=
-github.com/PQAuth/pqauth-core v0.0.0-20260307135431-e8ac0fc6a59d h1:Aqm4KbAAe1gf8gXfp8utlme2R5HJtXKPDi6QbwjowXQ=
-github.com/PQAuth/pqauth-core v0.0.0-20260307135431-e8ac0fc6a59d/go.mod h1:JLMAT0zH3KD4vRwBerEVq/En2Tdbu4nTfVdJDbkap0s=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260207034743-15c9a90ad14f h1:7oU6G91aNJraFMl8RYns8XqQralShCxZ2UqhEPstJtk=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260207034743-15c9a90ad14f/go.mod h1:MSAHsoJ3wDKwpAY+khWKNzlqTXeIs6Ro3tFWASkdeHw=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260303102817-34ccb0b27d23 h1:w1XqlCIbwkV1ajnzjnG1hDD64DQO83QilG+NVWnr1oI=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260303102817-34ccb0b27d23/go.mod h1:FiBUSqBiX6h7VM1K4EmD7DqSOCqlkzdsS0XGn/q1Qqs=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260307135737-d619facf1c66 h1:pfHlbqwWADOovzJVmWl3mJUKspiy94Pz4O7POPT+5ZM=
-github.com/PQAuth/pqauth-svr-core v0.0.0-20260307135737-d619facf1c66/go.mod h1:xiz5zjT2HHUy/GUh4icqs7ExNr4ZJL7ZobyRFe9jL1Y=
 github.com/andybalholm/brotli v1.1.0 h1:eLKJA0d02Lf0mVpIDgYnqXcUn0GqVmEFny3VuID1U3M=
 github.com/andybalholm/brotli v1.1.0/go.mod h1:sms7XGricyQI9K10gOSf56VKKWS4oLer58Q+mhRPtnY=
 github.com/cloudflare/circl v1.6.2 h1:hL7VBpHHKzrV5WTfHCaBsgx/HGbBYlgrwvNXEVDYYsQ=

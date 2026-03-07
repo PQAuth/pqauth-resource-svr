@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/PQAuth/pqauth-resource-svr/oauth/config"
+
 	"github.com/PQAuth/pqauth-core/jwt"
 	"github.com/PQAuth/pqauth-core/models"
-	"github.com/PQAuth/pqauth-resource-svr/oauth/config"
 	"github.com/PQAuth/pqauth-svr-core/utils"
 )
 
@@ -41,9 +41,9 @@ type ResourceServerService struct {
 	config *config.ResourceServerConfig
 	jwt    jwt.JWTHelper
 
-	// Cache for validation results — single mutex guards the entries map.
-	cacheMu          sync.RWMutex
-	cacheEntries     map[string]*cacheEntry
+	// Cache for validation results
+	cache            *validationCache
+	cacheMutex       sync.RWMutex
 	cacheCleanupStop chan struct{}
 
 	// HTTP client for introspection and JWKS
@@ -53,6 +53,12 @@ type ResourceServerService struct {
 	jwksMutex       sync.RWMutex
 	lastJWKSRefresh time.Time
 	jwksRefreshStop chan struct{}
+}
+
+// validationCache stores cached validation results
+type validationCache struct {
+	entries map[string]*cacheEntry
+	mutex   sync.RWMutex
 }
 
 type cacheEntry struct {
@@ -77,7 +83,9 @@ func NewResourceServerService(
 		httpClient: &http.Client{
 			Timeout: cfg.RequestTimeout,
 		},
-		cacheEntries:     make(map[string]*cacheEntry),
+		cache: &validationCache{
+			entries: make(map[string]*cacheEntry),
+		},
 		cacheCleanupStop: make(chan struct{}),
 		jwksRefreshStop:  make(chan struct{}),
 	}
@@ -188,21 +196,11 @@ func (s *ResourceServerService) validateWithLocalKeys(token string) (*models.Tok
 		return nil, utils.NewInvalidTokenError("failed to decode token")
 	}
 
-	// Get verification key by kid. When the token has no kid header, fall back
-	// to the only configured key (single-key setup), or fail with a clear error.
+	// Get verification key
 	kid := decodedToken.Header.KeyID
 	verificationKey, ok := s.config.VerificationKeys[kid]
 	if !ok {
-		if kid == "" && len(s.config.VerificationKeys) == 1 {
-			// No kid in token header — use the single configured key as fallback.
-			for _, v := range s.config.VerificationKeys {
-				verificationKey = v
-				ok = true
-			}
-		}
-		if !ok {
-			return nil, utils.NewInvalidTokenError("verification key not found for kid: " + kid)
-		}
+		return nil, utils.NewInvalidTokenError("verification key not found for kid: " + kid)
 	}
 
 	// Validate token
@@ -224,18 +222,16 @@ func (s *ResourceServerService) validateWithLocalKeys(token string) (*models.Tok
 
 // validateWithJWKS validates token using JWKS
 func (s *ResourceServerService) validateWithJWKS(token string) (*models.TokenValidationResult, error) {
-	// Guard: JWKSManager must be set before attempting JWKS-based validation.
-	// JWKSEndpoint alone is not enough — RefreshJWKS needs a manager to write into.
-	if s.config.JWKSManager == nil {
-		return nil, utils.NewInvalidTokenError("JWKS manager not configured; set JWKSManager in ResourceServerConfig")
-	}
-
 	// Ensure JWKS is fresh
 	if err := s.ensureJWKSFresh(); err != nil {
 		return nil, err
 	}
 
+	// Get JWKS manager
 	jwksManager := s.config.JWKSManager
+	if jwksManager == nil {
+		return nil, utils.NewInvalidTokenError("JWKS manager not configured")
+	}
 
 	// Validate token
 	validationOpts := &jwt.ValidationOptions{
@@ -256,30 +252,22 @@ func (s *ResourceServerService) validateWithJWKS(token string) (*models.TokenVal
 
 // validateWithIntrospection validates token using introspection endpoint
 func (s *ResourceServerService) validateWithIntrospection(token string) (*models.TokenValidationResult, error) {
-	// Prepare introspection request — use url.Values to properly encode the token.
-	form := url.Values{}
-	form.Set("token", token)
-	form.Set("token_type_hint", "access_token")
-	encoded := form.Encode()
+	// Prepare introspection request
+	data := fmt.Sprintf("token=%s&token_type_hint=access_token", token)
+	req, err := http.NewRequest("POST", s.config.IntrospectionEndpoint, bytes.NewBufferString(data))
+	if err != nil {
+		return nil, utils.NewInvalidTokenError("failed to create introspection request")
+	}
 
-	// Execute request with retries, recreating the request each attempt so the
-	// body buffer is not drained on retry.
-	var (
-		req  *http.Request
-		resp *http.Response
-		err  error
-	)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth(s.config.IntrospectionClientID, s.config.IntrospectionSecret)
+
+	// Execute request with retries
+	var resp *http.Response
 	for attempt := 0; attempt <= s.config.MaxRetries; attempt++ {
 		if attempt > 0 {
 			time.Sleep(s.config.RetryBackoff * time.Duration(attempt))
 		}
-
-		req, err = http.NewRequest("POST", s.config.IntrospectionEndpoint, bytes.NewBufferString(encoded))
-		if err != nil {
-			return nil, utils.NewInvalidTokenError("failed to create introspection request")
-		}
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.SetBasicAuth(s.config.IntrospectionClientID, s.config.IntrospectionSecret)
 
 		resp, err = s.httpClient.Do(req)
 		if err == nil {
@@ -454,13 +442,22 @@ func (s *ResourceServerService) introspectionToValidationResult(introspection ma
 // Cache management
 
 func (s *ResourceServerService) getCachedResult(token string) (*models.TokenValidationResult, error, bool) {
-	s.cacheMu.RLock()
-	entry, found := s.cacheEntries[token]
-	s.cacheMu.RUnlock()
+	s.cacheMutex.RLock()
+	defer s.cacheMutex.RUnlock()
 
-	if !found || time.Now().After(entry.expiresAt) {
+	s.cache.mutex.RLock()
+	entry, found := s.cache.entries[token]
+	s.cache.mutex.RUnlock()
+
+	if !found {
 		return nil, nil, false
 	}
+
+	// Check if cache entry is expired
+	if time.Now().After(entry.expiresAt) {
+		return nil, nil, false
+	}
+
 	return entry.result, entry.err, true
 }
 
@@ -469,34 +466,54 @@ func (s *ResourceServerService) cacheResult(token string, result *models.TokenVa
 		return
 	}
 
+	s.cacheMutex.Lock()
+	defer s.cacheMutex.Unlock()
+
+	// Determine cache TTL
 	var ttl time.Duration
 	if err != nil {
 		ttl = s.config.CacheNegativeTTL
 	} else {
 		ttl = s.config.CachePositiveTTL
-		if result != nil && !result.ExpiresAt.IsZero() {
-			if d := time.Until(result.ExpiresAt); d < ttl {
-				ttl = d
+		// Don't cache beyond token expiration
+		if !result.ExpiresAt.IsZero() {
+			timeUntilExpiry := time.Until(result.ExpiresAt)
+			if timeUntilExpiry < ttl {
+				ttl = timeUntilExpiry
 			}
 		}
 	}
 
-	s.cacheMu.Lock()
-	s.cacheEntries[token] = &cacheEntry{result: result, err: err, expiresAt: time.Now().Add(ttl)}
-	s.cacheMu.Unlock()
+	entry := &cacheEntry{
+		result:    result,
+		err:       err,
+		expiresAt: time.Now().Add(ttl),
+	}
+
+	s.cache.mutex.Lock()
+	s.cache.entries[token] = entry
+	s.cache.mutex.Unlock()
 }
 
 func (s *ResourceServerService) InvalidateCache(token string) error {
-	s.cacheMu.Lock()
-	delete(s.cacheEntries, token)
-	s.cacheMu.Unlock()
+	s.cacheMutex.Lock()
+	defer s.cacheMutex.Unlock()
+
+	s.cache.mutex.Lock()
+	delete(s.cache.entries, token)
+	s.cache.mutex.Unlock()
+
 	return nil
 }
 
 func (s *ResourceServerService) ClearCache() error {
-	s.cacheMu.Lock()
-	s.cacheEntries = make(map[string]*cacheEntry)
-	s.cacheMu.Unlock()
+	s.cacheMutex.Lock()
+	defer s.cacheMutex.Unlock()
+
+	s.cache.mutex.Lock()
+	s.cache.entries = make(map[string]*cacheEntry)
+	s.cache.mutex.Unlock()
+
 	return nil
 }
 
@@ -515,14 +532,18 @@ func (s *ResourceServerService) cacheCleanupRoutine() {
 }
 
 func (s *ResourceServerService) cleanupExpiredCache() {
+	s.cacheMutex.Lock()
+	defer s.cacheMutex.Unlock()
+
+	s.cache.mutex.Lock()
+	defer s.cache.mutex.Unlock()
+
 	now := time.Now()
-	s.cacheMu.Lock()
-	for token, entry := range s.cacheEntries {
+	for token, entry := range s.cache.entries {
 		if now.After(entry.expiresAt) {
-			delete(s.cacheEntries, token)
+			delete(s.cache.entries, token)
 		}
 	}
-	s.cacheMu.Unlock()
 }
 
 // JWKS management

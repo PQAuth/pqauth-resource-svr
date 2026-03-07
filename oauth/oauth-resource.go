@@ -1,10 +1,11 @@
 package oauth
 
 import (
-	"github.com/PQAuth/pqauth-core/jwt"
-	"github.com/PQAuth/pqauth-core/models"
 	"github.com/PQAuth/pqauth-resource-svr/oauth/config"
 	"github.com/PQAuth/pqauth-resource-svr/oauth/services/resource"
+
+	"github.com/PQAuth/pqauth-core/jwt"
+	"github.com/PQAuth/pqauth-core/models"
 	"github.com/gofiber/fiber/v2"
 )
 
