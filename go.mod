@@ -1,4 +1,4 @@
-module pqauth-resource-svr
+module github.com/PQAuth/pqauth-resource-svr
 
 go 1.25.1
 
