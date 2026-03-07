@@ -7,6 +7,11 @@ require (
 	github.com/PQAuth/pqauth-svr-core v0.0.0-20260307135737-d619facf1c66
 )
 
+replace (
+	github.com/PQAuth/pqauth-core => ../pqauth-core
+	github.com/PQAuth/pqauth-svr-core => ../pqauth-svr-core
+)
+
 require (
 	github.com/andybalholm/brotli v1.1.0 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
