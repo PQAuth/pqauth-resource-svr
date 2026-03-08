@@ -121,6 +121,7 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 
 	// Try validation modes in order
 	var lastErr error
+	localKeyNotFound := false
 
 	// 1. Try local validation with verification keys
 	if s.config.HasLocalValidation() {
@@ -130,6 +131,25 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 			return result, nil
 		}
 		lastErr = err
+		// Detect "key not found" failures so we can apply IntrospectionFallbackOnUnknownAlg.
+		if errMsg := err.Error(); strings.Contains(errMsg, "verification key not found") {
+			localKeyNotFound = true
+		}
+	}
+
+	// IntrospectionFallbackOnUnknownAlg: when local verification failed because
+	// no key exists for the JWT's kid/alg (typical for PQC tokens on a
+	// classical-only resource server), skip straight to introspection so the
+	// authorisation server can authoritatively verify the token.
+	if localKeyNotFound && s.config.IntrospectionFallbackOnUnknownAlg && s.config.HasIntrospection() {
+		result, err := s.validateWithIntrospection(token)
+		if err == nil {
+			s.cacheResult(token, result, nil)
+			return result, nil
+		}
+		lastErr = err
+		s.cacheResult(token, nil, lastErr)
+		return nil, lastErr
 	}
 
 	// 2. Try JWKS validation
