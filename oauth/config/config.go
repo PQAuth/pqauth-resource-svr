@@ -31,6 +31,19 @@ type ResourceServerConfig struct {
 	AllowedAlgorithms []string      // Allowed signing algorithms
 	ClockSkew         time.Duration // Clock skew tolerance (default: 30 seconds)
 
+	// IntrospectionFallbackOnUnknownAlg, when true, causes the resource server to
+	// fall back to introspection validation when local key validation fails because
+	// the JWT uses an algorithm for which no local verification key exists.
+	//
+	// This is the recommended setting for resource servers that hold classical
+	// verification keys but may receive tokens signed with post-quantum algorithms
+	// (e.g. ML-DSA, SLH-DSA, Falcon).  Instead of failing the request, the resource
+	// server delegates verification to the authorisation server via introspection.
+	//
+	// Note: introspection must be configured (IntrospectionEndpoint != "") for this
+	// fallback to be effective.
+	IntrospectionFallbackOnUnknownAlg bool
+
 	// Caching configuration
 	EnableCache          bool          // Enable validation result caching
 	CachePositiveTTL     time.Duration // TTL for valid tokens (default: 5 minutes, max: token expiry)
@@ -61,7 +74,27 @@ func DefaultResourceServerConfig() *ResourceServerConfig {
 		RetryBackoff:           1 * time.Second,
 		JWKSRefreshInterval:    1 * time.Hour,
 		JWKSMinRefreshInterval: 5 * time.Minute,
-		AllowedAlgorithms:      []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA", "ML-DSA-44", "ML-DSA-65", "ML-DSA-87"},
+		// All classical and post-quantum algorithms enabled by default.
+		// Operators can narrow this list to restrict which algorithms are accepted.
+		AllowedAlgorithms: []string{
+			// Classical
+			"RS256", "RS384", "RS512",
+			"PS256", "PS384", "PS512",
+			"ES256", "ES384", "ES512",
+			"EdDSA",
+			// Post-quantum: ML-DSA (FIPS 204)
+			"ML-DSA-44", "ML-DSA-65", "ML-DSA-87",
+			// Post-quantum: SLH-DSA / SPHINCS+ (FIPS 205)
+			"SLH-DSA-SHA2-128f", "SLH-DSA-SHA2-128s",
+			"SLH-DSA-SHA2-192f", "SLH-DSA-SHA2-192s",
+			"SLH-DSA-SHA2-256f", "SLH-DSA-SHA2-256s",
+			"SLH-DSA-SHAKE-128f", "SLH-DSA-SHAKE-128s",
+			"SLH-DSA-SHAKE-192f", "SLH-DSA-SHAKE-192s",
+			"SLH-DSA-SHAKE-256f", "SLH-DSA-SHAKE-256s",
+			// Post-quantum: Falcon
+			"Falcon-512-Compressed", "Falcon-512-Padded",
+			"Falcon-1024-Compressed", "Falcon-1024-Padded",
+		},
 	}
 }
 

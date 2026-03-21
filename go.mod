@@ -1,16 +1,21 @@
-module pqauth-resource-svr
+module github.com/PQAuth/pqauth-resource-svr
 
 go 1.25.1
 
 require (
-	github.com/PQAuth/pqauth-core v0.0.0-20260303101015-acbc3d999885
+	github.com/PQAuth/pqauth-core v0.0.0-20260307135431-e8ac0fc6a59d
 	github.com/PQAuth/pqauth-svr-core v0.0.0-20260303102817-34ccb0b27d23
+	github.com/gofiber/fiber/v2 v2.52.12
+)
+
+replace (
+	github.com/PQAuth/pqauth-core => ../pqauth-core
+	github.com/PQAuth/pqauth-svr-core => ../pqauth-svr-core
 )
 
 require (
 	github.com/andybalholm/brotli v1.1.0 // indirect
 	github.com/cloudflare/circl v1.6.2 // indirect
-	github.com/gofiber/fiber/v2 v2.52.12 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/kasperdi/SPHINCSPLUS-golang v0.0.0-20231223193046-84468b93f7e9 // indirect
 	github.com/klauspost/compress v1.17.9 // indirect
