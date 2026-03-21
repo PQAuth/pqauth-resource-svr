@@ -53,6 +53,11 @@ type ResourceServerService struct {
 	jwksMutex       sync.RWMutex
 	lastJWKSRefresh time.Time
 	jwksRefreshStop chan struct{}
+
+	// Lifecycle management — prevents double-close panics and ensures goroutines
+	// have fully exited before Cleanup() returns.
+	cleanupOnce sync.Once
+	wg          sync.WaitGroup
 }
 
 // validationCache stores cached validation results
@@ -92,18 +97,28 @@ func NewResourceServerService(
 
 	// Start cache cleanup routine if caching is enabled
 	if cfg.EnableCache {
+		service.wg.Add(1)
 		go service.cacheCleanupRoutine()
 	}
 
 	// Start JWKS refresh routine if JWKS is configured
 	if cfg.HasJWKS() && cfg.JWKSRefreshInterval > 0 {
+		service.wg.Add(1)
 		go service.jwksRefreshRoutine()
 	}
 
 	return service, nil
 }
 
-// ValidateToken validates an access token using all configured validation modes
+// ValidateToken validates an access token using all configured validation modes.
+//
+// When RequireAllValidationModes is false (default — OR semantics): modes are
+// tried in order (local keys → JWKS → introspection) and the first successful
+// result is accepted.
+//
+// When RequireAllValidationModes is true (AND semantics): every configured mode
+// must independently confirm the token is valid. Use this for high-security
+// deployments that want defence-in-depth verification.
 func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValidationResult, error) {
 	if token == "" {
 		return nil, utils.NewInvalidTokenError("token is required")
@@ -119,7 +134,22 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 		}
 	}
 
-	// Try validation modes in order
+	var result *models.TokenValidationResult
+	var err error
+
+	if s.config.RequireAllValidationModes {
+		result, err = s.validateWithAllModes(token)
+	} else {
+		result, err = s.validateWithAnyMode(token)
+	}
+
+	s.cacheResult(token, result, err)
+	return result, err
+}
+
+// validateWithAnyMode tries each configured validation mode in order and returns
+// the first successful result (OR semantics).
+func (s *ResourceServerService) validateWithAnyMode(token string) (*models.TokenValidationResult, error) {
 	var lastErr error
 	localKeyNotFound := false
 
@@ -127,12 +157,11 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 	if s.config.HasLocalValidation() {
 		result, err := s.validateWithLocalKeys(token)
 		if err == nil {
-			s.cacheResult(token, result, nil)
 			return result, nil
 		}
 		lastErr = err
 		// Detect "key not found" failures so we can apply IntrospectionFallbackOnUnknownAlg.
-		if errMsg := err.Error(); strings.Contains(errMsg, "verification key not found") {
+		if strings.Contains(err.Error(), "verification key not found") {
 			localKeyNotFound = true
 		}
 	}
@@ -143,20 +172,16 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 	// authorisation server can authoritatively verify the token.
 	if localKeyNotFound && s.config.IntrospectionFallbackOnUnknownAlg && s.config.HasIntrospection() {
 		result, err := s.validateWithIntrospection(token)
-		if err == nil {
-			s.cacheResult(token, result, nil)
-			return result, nil
+		if err != nil {
+			return nil, err
 		}
-		lastErr = err
-		s.cacheResult(token, nil, lastErr)
-		return nil, lastErr
+		return result, nil
 	}
 
 	// 2. Try JWKS validation
 	if s.config.HasJWKS() {
 		result, err := s.validateWithJWKS(token)
 		if err == nil {
-			s.cacheResult(token, result, nil)
 			return result, nil
 		}
 		lastErr = err
@@ -166,20 +191,61 @@ func (s *ResourceServerService) ValidateToken(token string) (*models.TokenValida
 	if s.config.HasIntrospection() {
 		result, err := s.validateWithIntrospection(token)
 		if err == nil {
-			s.cacheResult(token, result, nil)
 			return result, nil
 		}
 		lastErr = err
 	}
 
-	// All validation modes failed
 	if lastErr == nil {
 		lastErr = utils.NewInvalidTokenError("no validation mode succeeded")
 	}
-
-	// Cache negative result
-	s.cacheResult(token, nil, lastErr)
 	return nil, lastErr
+}
+
+// validateWithAllModes requires every configured validation mode to succeed
+// (AND semantics). The result from the first configured mode is returned;
+// remaining modes are used purely for cross-verification.
+func (s *ResourceServerService) validateWithAllModes(token string) (*models.TokenValidationResult, error) {
+	var result *models.TokenValidationResult
+
+	if s.config.HasLocalValidation() {
+		r, err := s.validateWithLocalKeys(token)
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = r
+		}
+	}
+
+	if s.config.HasJWKS() {
+		r, err := s.validateWithJWKS(token)
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = r
+		}
+	}
+
+	if s.config.HasIntrospection() {
+		r, err := s.validateWithIntrospection(token)
+		if err != nil {
+			return nil, err
+		}
+		if result == nil {
+			result = r
+		}
+	}
+
+	// Guard against misconfiguration: if no mode ran (should be caught by
+	// config.Validate, but defended here too), reject rather than silently
+	// returning nil which the caller would treat as a valid token.
+	if result == nil {
+		return nil, utils.NewInvalidTokenError("no validation mode succeeded")
+	}
+
+	return result, nil
 }
 
 // ValidateTokenWithScopes validates a token and checks required scopes
@@ -538,6 +604,7 @@ func (s *ResourceServerService) ClearCache() error {
 }
 
 func (s *ResourceServerService) cacheCleanupRoutine() {
+	defer s.wg.Done()
 	ticker := time.NewTicker(s.config.CacheCleanupInterval)
 	defer ticker.Stop()
 
@@ -618,6 +685,7 @@ func (s *ResourceServerService) RefreshJWKS() error {
 }
 
 func (s *ResourceServerService) jwksRefreshRoutine() {
+	defer s.wg.Done()
 	// Do initial fetch
 	_ = s.RefreshJWKS()
 
@@ -634,10 +702,14 @@ func (s *ResourceServerService) jwksRefreshRoutine() {
 	}
 }
 
-// Cleanup stops all background routines
+// Cleanup stops all background routines and blocks until they have exited.
+// Safe to call multiple times — subsequent calls are no-ops.
 func (s *ResourceServerService) Cleanup() {
-	close(s.cacheCleanupStop)
-	if s.config.HasJWKS() {
-		close(s.jwksRefreshStop)
-	}
+	s.cleanupOnce.Do(func() {
+		close(s.cacheCleanupStop)
+		if s.config.HasJWKS() {
+			close(s.jwksRefreshStop)
+		}
+		s.wg.Wait()
+	})
 }

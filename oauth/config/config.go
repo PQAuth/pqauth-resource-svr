@@ -9,8 +9,8 @@ import (
 
 // ResourceServerConfig holds configuration for resource server token validation
 type ResourceServerConfig struct {
-	// Validation mode configuration - at least one must be configured
-	// All configured modes will be tried in order until one succeeds
+	// Validation mode configuration — at least one must be configured.
+	// See RequireAllValidationModes for OR vs AND semantics.
 
 	// Local validation using verification keys
 	VerificationKeys map[string]*jwt.VerificationKey // Map of key ID to verification key
@@ -43,6 +43,21 @@ type ResourceServerConfig struct {
 	// Note: introspection must be configured (IntrospectionEndpoint != "") for this
 	// fallback to be effective.
 	IntrospectionFallbackOnUnknownAlg bool
+
+	// RequireAllValidationModes, when true, changes the validation strategy from
+	// OR (first success wins) to AND (every configured mode must succeed).
+	//
+	// Default (false) — OR semantics: modes are tried in order (local → JWKS →
+	// introspection) and the first successful result is accepted. This is the right
+	// default for most deployments and is required for IntrospectionFallbackOnUnknownAlg
+	// to work correctly.
+	//
+	// When set to true — AND semantics: a token is only accepted when ALL configured
+	// validation modes independently confirm it is valid. Use this in high-security
+	// deployments where you want defence-in-depth (e.g. both local signature
+	// verification and live introspection must pass). Note: IntrospectionFallbackOnUnknownAlg
+	// is ignored when RequireAllValidationModes is true.
+	RequireAllValidationModes bool
 
 	// Caching configuration
 	EnableCache          bool          // Enable validation result caching

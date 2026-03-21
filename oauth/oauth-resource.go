@@ -27,7 +27,9 @@ type ResourceServerHandler struct {
 //  2. Remote validation via introspection endpoint
 //  3. JWKS-based validation
 //
-// All configured modes will be tried in order until one succeeds.
+// By default (OR semantics), configured modes are tried in order until one succeeds.
+// Set RequireAllValidationModes in the config for AND semantics, where every
+// configured mode must independently confirm the token is valid.
 // The handler automatically handles caching to minimize validation overhead.
 //
 // Example usage with local keys:
